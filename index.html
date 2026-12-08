@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shop Billing</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<style>
+:root{--main:#1a6ed8}
+*{box-sizing:border-box;font-family:Arial,sans-serif}
+body{margin:0;background:#f4f6fa;color:#222}
+header{background:var(--main);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;align-items:center}
+nav button{background:none;border:0;color:#fff;margin-left:12px;cursor:pointer;font-size:15px}
+main{max-width:900px;margin:20px auto;padding:0 15px}
+.card{background:#fff;border-radius:8px;padding:16px;margin-bottom:16px;box-shadow:0 1px 4px #0002}
+input,select{padding:8px;margin:4px 0;width:100%;border:1px solid #ccc;border-radius:5px}
+button.btn{background:var(--main);color:#fff;border:0;padding:9px 16px;border-radius:5px;cursor:pointer;margin:4px 4px 4px 0}
+button.red{background:#d33}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px;border-bottom:1px solid #eee;text-align:left}
+.hidden{display:none}
+#login{max-width:340px;margin:80px auto}
+#remind{background:#fff3cd;border:1px solid #e0c060;padding:12px;border-radius:8px;margin-bottom:16px}
+#bill{background:#fff;padding:10px;margin:auto}
+#bill.w80{width:80mm;font-size:12px}
+#bill.a4{width:190mm;font-size:14px}
+#bill img{max-height:60px;display:block;margin:auto}
+#bill h2,#bill p{text-align:center;margin:3px}
+@media print{body *{visibility:hidden}#bill,#bill *{visibility:visible}#bill{position:absolute;left:0;top:0}}
+</style>
+</head>
+<body>
+
+<div id="login" class="card">
+  <h2>Admin Login</h2>
+  <input id="email" placeholder="Email">
+  <input id="pass" type="password" placeholder="Password">
+  <button class="btn" onclick="login()">Login</button>
+</div>
+
+<div id="app" class="hidden">
+<header>
+  <b id="hdrName">Shop</b>
+  <nav>
+    <button onclick="show('billing')">Billing</button>
+    <button onclick="show('products')">Products</button>
+    <button onclick="show('history')">Sales</button>
+    <button onclick="show('settings')">Settings</button>
+    <button onclick="logout()">Logout</button>
+  </nav>
+</header>
+<main>
+
+<div id="remind" class="hidden">
+  <b>Monthly backup reminder:</b> <span id="remindTxt"></span>
+  <br><button class="btn" onclick="backupMonth()">Download Backup Now</button>
+</div>
+
+<section id="billing" class="card">
+  <h3>New Bill</h3>
+  <input id="custName" placeholder="Customer name">
+  <input id="custPhone" placeholder="Customer WhatsApp number with country code, e.g. 919876543210">
+  <select id="prodSel"></select>
+  <input id="qty" type="number" value="1" min="1">
+  <button class="btn" onclick="addItem()">Add Item</button>
+  <table id="items"></table>
+  <input id="disc" type="number" placeholder="Discount amount" oninput="renderItems()">
+  <h3 id="totalTxt">Total: 0</h3>
+  <select id="billSize"><option value="w80">80 mm receipt</option><option value="a4">A4</option></select>
+  <button class="btn" onclick="makeBill()">Generate Bill</button>
+  <div id="billArea"></div>
+  <div id="billBtns" class="hidden">
+    <button class="btn" onclick="window.print()">Print</button>
+    <button class="btn" onclick="savePDF()">Save PDF</button>
+    <button class="btn" onclick="whatsapp()">Send on WhatsApp</button>
+  </div>
+</section>
+
+<section id="products" class="card hidden">
+  <h3>Products</h3>
+  <input id="pName" placeholder="Product name">
+  <input id="pPrice" type="number" placeholder="Price">
+  <input id="pPhoto" type="file" accept="image/*">
+  <button class="btn" onclick="addProduct()">Add Product</button>
+  <table id="prodTable"></table>
+</section>
+
+<section id="history" class="card hidden">
+  <h3>Sales History</h3>
+  <p id="todayTotal"></p>
+  <table id="histTable"></table>
+</section>
+
+<section id="settings" class="card hidden">
+  <h3>Shop Settings</h3>
+  <input id="sName" placeholder="Shop name">
+  <input id="sAddr" placeholder="Address">
+  <input id="sPhone" placeholder="Phone">
+  <input id="sTax" type="number" placeholder="Tax percent">
+  <input id="sNote" placeholder="Bill footer note">
+  <label>Main colour</label><input id="sColor" type="color" value="#1a6ed8">
+  <label>Shop logo</label><input id="sLogo" type="file" accept="image/*">
+  <hr>
+  <input id="aEmail" placeholder="New admin email">
+  <input id="aPass" type="password" placeholder="New admin password">
+  <button class="btn" onclick="saveSettings()">Save Settings</button>
+  <hr>
+  <h3>Backup</h3>
+  <p>Download this month's bills as a PDF, plus a data file you can restore later.</p>
+  <button class="btn" onclick="backupMonth()">Download Monthly Backup</button>
+  <label>Restore from a data file</label>
+  <input id="restoreFile" type="file" accept=".json" onchange="restoreData(this)">
+</section>
+
+</main>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>JSON.parse(localStorage.getItem(k)||JSON.stringify(d));
+const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
+let S=load('settings',{name:'My Shop',addr:'',phone:'',tax:0,note:'Thank you! Visit again.',color:'#1a6ed8',logo:'',email:'admin@shop.com',pass:'admin123'});
+let P=load('products',[]), H=load('sales',[]), cart=[], lastBill=null;
+
+function toB64(file,cb){const r=new FileReader();r.onload=()=>cb(r.result);r.readAsDataURL(file)}
+function login(){
+  if($('email').value===S.email && $('pass').value===S.pass){
+    sessionStorage.setItem('in','1');start();
+  } else alert('Wrong email or password');
+}
+function logout(){sessionStorage.removeItem('in');location.reload()}
+function start(){
+  $('login').classList.add('hidden');$('app').classList.remove('hidden');
+  document.documentElement.style.setProperty('--main',S.color);
+  $('hdrName').textContent=S.name;
+  $('sName').value=S.name;$('sAddr').value=S.addr;$('sPhone').value=S.phone;
+  $('sTax').value=S.tax;$('sNote').value=S.note;$('sColor').value=S.color;
+  renderProducts();renderHistory();show('billing');checkReminder();
+}
+function show(id){['billing','products','history','settings'].forEach(s=>$(s).classList.toggle('hidden',s!==id))}
+
+function addProduct(){
+  const name=$('pName').value,price=+$('pPrice').value;
+  if(!name||!price)return alert('Enter name and price');
+  const f=$('pPhoto').files[0];
+  const done=photo=>{P.push({id:Date.now(),name,price,photo:photo||''});save('products',P);
+    $('pName').value='';$('pPrice').value='';$('pPhoto').value='';renderProducts()};
+  f?toB64(f,done):done('');
+}
+function delProduct(id){P=P.filter(p=>p.id!==id);save('products',P);renderProducts()}
+function editPrice(id){const p=P.find(x=>x.id===id);const n=prompt('New price',p.price);if(n){p.price=+n;save('products',P);renderProducts()}}
+function renderProducts(){
+  $('prodTable').innerHTML='<tr><th></th><th>Name</th><th>Price</th><th></th></tr>'+P.map(p=>
+   `<tr><td>${p.photo?`<img src="${p.photo}" height="36">`:''}</td><td>${p.name}</td><td>${p.price}</td>
+   <td><button class="btn" onclick="editPrice(${p.id})">Edit</button><button class="btn red" onclick="delProduct(${p.id})">Delete</button></td></tr>`).join('');
+  $('prodSel').innerHTML=P.map(p=>`<option value="${p.id}">${p.name} - ${p.price}</option>`).join('');
+}
+
+function addItem(){
+  const p=P.find(x=>x.id==$('prodSel').value);if(!p)return alert('Add products first');
+  cart.push({name:p.name,price:p.price,qty:+$('qty').value||1});renderItems();
+}
+function totals(){
+  const sub=cart.reduce((a,i)=>a+i.price*i.qty,0);
+  const disc=+$('disc').value||0;
+  const tax=(sub-disc)*(S.tax/100);
+  return {sub,disc,tax,total:sub-disc+tax};
+}
+function renderItems(){
+  $('items').innerHTML=cart.map((i,n)=>`<tr><td>${i.name}</td><td>${i.qty} x ${i.price}</td><td>${i.qty*i.price}</td><td><button class="btn red" onclick="cart.splice(${n},1);renderItems()">X</button></td></tr>`).join('');
+  $('totalTxt').textContent='Total: '+totals().total.toFixed(2);
+}
+
+function makeBill(){
+  if(!cart.length)return alert('Add items first');
+  const t=totals(),no=H.length+1,date=new Date().toLocaleString();
+  lastBill={no,date,ts:Date.now(),cust:$('custName').value,phone:$('custPhone').value,items:[...cart],...t};
+  H.push(lastBill);save('sales',H);
+  $('billArea').innerHTML=billHTML(lastBill,$('billSize').value);
+  $('billBtns').classList.remove('hidden');
+  cart=[];renderItems();renderHistory();
+}
+function billHTML(b,size){
+  return `<div id="bill" class="${size}">
+    ${S.logo?`<img src="${S.logo}">`:''}
+    <h2>${S.name}</h2><p>${S.addr}</p><p>${S.phone}</p><hr>
+    <p>Bill No: ${b.no} | ${b.date}</p><p>Customer: ${b.cust||'-'}</p><hr>
+    <table>${b.items.map(i=>`<tr><td>${i.name}</td><td>${i.qty} x ${i.price}</td><td>${(i.qty*i.price).toFixed(2)}</td></tr>`).join('')}</table><hr>
+    <p>Subtotal: ${b.sub.toFixed(2)}</p><p>Discount: ${b.disc.toFixed(2)}</p><p>Tax: ${b.tax.toFixed(2)}</p>
+    <h2>Total: ${b.total.toFixed(2)}</h2><hr><p>${S.note}</p></div>`;
+}
+function savePDF(){html2pdf().from($('bill')).set({filename:'bill-'+lastBill.no+'.pdf',margin:2}).save()}
+function whatsapp(){
+  savePDF();
+  const msg=encodeURIComponent(`${S.name}\nBill No ${lastBill.no}\nTotal: ${lastBill.total.toFixed(2)}\nThank you!`);
+  window.open(`https://wa.me/${lastBill.phone}?text=${msg}`,'_blank');
+  alert('The PDF has been saved. Attach it in the WhatsApp chat that just opened.');
+}
+
+function renderHistory(){
+  const today=new Date().toDateString();
+  const sum=H.filter(b=>new Date(b.ts||0).toDateString()===today).reduce((a,b)=>a+b.total,0);
+  $('todayTotal').textContent="Today's sales: "+sum.toFixed(2);
+  $('histTable').innerHTML='<tr><th>No</th><th>Date</th><th>Customer</th><th>Total</th></tr>'+H.slice().reverse().map(b=>`<tr><td>${b.no}</td><td>${b.date}</td><td>${b.cust||'-'}</td><td>${b.total.toFixed(2)}</td></tr>`).join('');
+}
+
+function saveSettings(){
+  S.name=$('sName').value;S.addr=$('sAddr').value;S.phone=$('sPhone').value;
+  S.tax=+$('sTax').value||0;S.note=$('sNote').value;S.color=$('sColor').value;
+  if($('aEmail').value)S.email=$('aEmail').value;
+  if($('aPass').value)S.pass=$('aPass').value;
+  const f=$('sLogo').files[0];
+  const done=()=>{save('settings',S);start();alert('Saved')};
+  f?toB64(f,d=>{S.logo=d;done()}):done();
+}
+
+/* ---------- MONTHLY BACKUP ---------- */
+function monthKey(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')}
+function download(name,blob){
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+}
+function backupMonth(){
+  const now=new Date(),key=monthKey(now);
+  const bills=H.filter(b=>b.ts&&monthKey(new Date(b.ts))===key);
+  // 1) data file (everything, so it can be restored)
+  const data=JSON.stringify({settings:S,products:P,sales:H},null,1);
+  download('shop-data-'+key+'.json',new Blob([data],{type:'application/json'}));
+  // 2) PDF of this month's bills
+  if(bills.length){
+    const wrap=document.createElement('div');
+    wrap.innerHTML=`<h2 style="text-align:center">${S.name} - Sales ${key}</h2>`+
+      bills.map(b=>billHTML(b,'a4').replace('id="bill"','')+'<div style="page-break-after:always"></div>').join('');
+    html2pdf().from(wrap).set({filename:'bills-'+key+'.pdf',margin:5}).save();
+  }
+  localStorage.setItem('lastBackup',key);
+  $('remind').classList.add('hidden');
+}
+function checkReminder(){
+  const key=monthKey(new Date());
+  const last=localStorage.getItem('lastBackup');
+  const day=new Date().getDate();
+  // remind on the 1st-5th for the previous month, or any time if no backup was ever taken
+  if(!last && H.length){
+    $('remindTxt').textContent='No backup taken yet. Please download one now.';
+    $('remind').classList.remove('hidden');
+  } else if(last && last!==key && day<=5){
+    $('remindTxt').textContent='A new month has started. Please download the backup.';
+    $('remind').classList.remove('hidden');
+  }
+}
+function restoreData(inp){
+  const f=inp.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);
+      if(!confirm('This will replace the current data. Continue?'))return;
+      save('settings',d.settings);save('products',d.products);save('sales',d.sales);
+      alert('Restored. The page will reload.');location.reload();
+    }catch(e){alert('Invalid backup file')}
+  };
+  r.readAsText(f);
+}
+
+if(sessionStorage.getItem('in'))start();
+</script>
+</body>
+</html>
